@@ -1316,7 +1316,7 @@
 
   <div class="app-shell">
     <div id="preview-banner" class="preview-banner hidden">
-      Mode Preview Lokal aktif. Pasang di Google Apps Script untuk memuat & menyimpan data ke Google Sheets.
+      URL API Google Apps Script belum diisi. Buka file index.html lalu isi variabel <code>GAS_API_URL</code> dengan URL Web App GAS Anda sebelum upload ke GitHub.
     </div>
 
     <!-- =================================================================== -->
@@ -1864,7 +1864,18 @@
     (function () {
       'use strict';
 
+      // =====================================================================
+      // KONFIGURASI BACKEND GOOGLE APPS SCRIPT (WAJIB DIISI UNTUK GITHUB PAGES)
+      // Tempelkan URL Web App dari Deploy Google Apps Script Anda di bawah ini:
+      // Contoh: 'https://script.google.com/macros/s/AKfycb.../exec'
+      // =====================================================================
+      var GAS_API_URL = 'https://script.google.com/macros/s/AKfycbwhvpITJvGB6VaFWDo_R2XTkAKZoANPXzz5D5WbuG5A_EIww7DTzLAEcWn8wlsUP5Y/exec';
+
       var hasGas = (typeof google !== 'undefined' && google.script && google.script.run);
+      function hasRemoteApi() {
+        return /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(String(GAS_API_URL || '').trim());
+      }
+      var hasBackend = hasGas || hasRemoteApi();
 
       /* =====================================================================
          STATE & CLIENT-SIDE IN-MEMORY CACHE
@@ -2193,31 +2204,55 @@
       }
 
       function runGas(fnName, arg, onSuccess, onFailure) {
-        if (!hasGas) {
-          if (onFailure) onFailure(new Error('Google Apps Script belum terhubung (Mode Preview Lokal).'));
+        if (hasGas) {
+          var runner = google.script.run
+            .withSuccessHandler(function (res) {
+              if (onSuccess) onSuccess(res);
+            })
+            .withFailureHandler(function (err) {
+              var msg = (err && err.message) ? err.message : String(err || 'Terjadi kesalahan server.');
+              if (onFailure) onFailure(new Error(msg));
+            });
+
+          if (arg !== undefined) {
+            runner[fnName](arg);
+          } else {
+            runner[fnName]();
+          }
           return;
         }
-        var runner = google.script.run
-          .withSuccessHandler(function (res) {
-            if (onSuccess) onSuccess(res);
-          })
-          .withFailureHandler(function (err) {
-            var msg = (err && err.message) ? err.message : String(err || 'Terjadi kesalahan server.');
-            if (onFailure) onFailure(new Error(msg));
-          });
 
-        if (arg !== undefined) {
-          runner[fnName](arg);
-        } else {
-          runner[fnName]();
+        if (hasRemoteApi()) {
+          fetch(String(GAS_API_URL).trim(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: fnName, payload: arg })
+          })
+            .then(function (resp) {
+              if (!resp.ok) throw new Error('HTTP ' + resp.status);
+              return resp.json();
+            })
+            .then(function (data) {
+              if (data && data.ok === false && fnName !== 'verifyAdminPin') {
+                throw new Error(data.message || 'Gagal memproses permintaan.');
+              }
+              if (onSuccess) onSuccess(data);
+            })
+            .catch(function (err) {
+              var msg = (err && err.message) ? err.message : String(err || 'Gagal terhubung ke API Google Apps Script.');
+              if (onFailure) onFailure(new Error(msg));
+            });
+          return;
         }
+
+        if (onFailure) onFailure(new Error('URL API Google Apps Script (GAS_API_URL) belum diisi.'));
       }
 
       /* =====================================================================
          MEMUAT DATA AWAL & RENDER HALAMAN PACAR
          ===================================================================== */
       function loadInitialData() {
-        if (!hasGas) {
+        if (!hasBackend) {
           byId('preview-banner').classList.remove('hidden');
           applySettingsToUI({
             namaPacar: 'Sayang',
@@ -2844,7 +2879,7 @@
           var errBox = byId('pin-verify-error');
           errBox.classList.add('hidden');
 
-          if (!hasGas) {
+          if (!hasBackend) {
             appState.adminPin = pin;
             byId('pin-modal').classList.add('hidden');
             openAdminPanel();
